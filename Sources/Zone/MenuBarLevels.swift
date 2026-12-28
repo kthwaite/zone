@@ -11,6 +11,25 @@ struct MenuBarLevels: Equatable {
         var steps: Int { Int((Double(percent) / 100 * MenuBarLevels.barSize.height * 2).rounded()) }
     }
 
+    private struct RGB {
+        let r, g, b: CGFloat
+
+        init(_ hex: UInt32) {
+            r = CGFloat(hex >> 16 & 0xFF) / 255
+            g = CGFloat(hex >> 8 & 0xFF) / 255
+            b = CGFloat(hex & 0xFF) / 255
+        }
+
+        func blended(toward other: RGB, by fraction: CGFloat) -> NSColor {
+            NSColor(
+                srgbRed: r + (other.r - r) * fraction,
+                green: g + (other.g - g) * fraction,
+                blue: b + (other.b - b) * fraction,
+                alpha: 1
+            )
+        }
+    }
+
     private static let barSize = NSSize(width: 6, height: 15)
     private var bars: [Bar]
 
@@ -34,7 +53,19 @@ struct MenuBarLevels: Equatable {
         bars.map { "\($0.name) \($0.percent)%" }.joined(separator: ", ")
     }
 
-    /// A template image, so macOS colours it to suit the menu bar.
+    /// Blends green through yellow to red across 0...1, tuned for light and dark menu bars.
+    static func barColor(for level: Double, dark: Bool) -> NSColor {
+        let clamped = CGFloat(min(max(level, 0), 1))
+        let green = RGB(dark ? 0x30D158 : 0x28C24C)
+        let yellow = RGB(dark ? 0xFFD60A : 0xF2BD00)
+        let red = RGB(dark ? 0xFF453A : 0xEC362C)
+        if clamped <= 0.5 {
+            return green.blended(toward: yellow, by: clamped * 2)
+        }
+        return yellow.blended(toward: red, by: (clamped - 0.5) * 2)
+    }
+
+    /// Drawn on demand so letters, tracks and bar colours adapt to light and dark menu bars.
     var image: NSImage {
         let barSize = Self.barSize
         let letterWidth: CGFloat = 8, spacing: CGFloat = 5
@@ -42,25 +73,26 @@ struct MenuBarLevels: Equatable {
         let size = NSSize(width: step * CGFloat(bars.count) - spacing, height: barSize.height)
         let bars = bars
         let image = NSImage(size: size, flipped: false) { _ in
+            let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             for (index, bar) in bars.enumerated() {
                 let x = CGFloat(index) * step
                 NSAttributedString(string: String(bar.name.prefix(1)), attributes: [
                     .font: NSFont.systemFont(ofSize: 9, weight: .semibold),
-                    .foregroundColor: NSColor.black,
+                    .foregroundColor: NSColor.labelColor,
                 ]).draw(at: NSPoint(x: x, y: -2))
 
                 let track = NSRect(origin: NSPoint(x: x + letterWidth, y: 0), size: barSize)
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).addClip()
-                NSColor.black.withAlphaComponent(0.25).setFill()
+                NSColor.labelColor.withAlphaComponent(0.25).setFill()
                 track.fill()
-                NSColor.black.setFill()
+                Self.barColor(for: Double(bar.percent) / 100, dark: dark).setFill()
                 NSRect(x: track.minX, y: 0, width: track.width, height: CGFloat(bar.steps) / 2).fill()
                 NSGraphicsContext.restoreGraphicsState()
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = false
         return image
     }
 }
