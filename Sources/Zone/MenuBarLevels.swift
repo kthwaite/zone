@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import ZoneCore
 
 /// The three bars in the menu bar.
@@ -30,7 +31,7 @@ struct MenuBarLevels: Equatable {
         }
     }
 
-    private static let barSize = NSSize(width: 6, height: 15)
+    private static let barSize = NSSize(width: 6, height: 17)
     private var bars: [Bar]
 
     /// Redrawing a menu bar item is costly for macOS, so this says when it can be skipped.
@@ -68,20 +69,38 @@ struct MenuBarLevels: Equatable {
     /// Drawn on demand so letters, tracks and bar colours adapt to light and dark menu bars.
     var image: NSImage {
         let barSize = Self.barSize
-        let letterWidth: CGFloat = 8, spacing: CGFloat = 5
-        let step = letterWidth + barSize.width + spacing
+        let labelWidth: CGFloat = 6.5, labelGap: CGFloat = 1.5, spacing: CGFloat = 5
+        let step = labelWidth + labelGap + barSize.width + spacing
         let size = NSSize(width: step * CGFloat(bars.count) - spacing, height: barSize.height)
         let bars = bars
         let image = NSImage(size: size, flipped: false) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+            let labelAttributes: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 6, weight: .semibold),
+                .foregroundColor: NSColor.labelColor,
+            ]
+            let inset: CGFloat = 0.5
+
             for (index, bar) in bars.enumerated() {
                 let x = CGFloat(index) * step
-                NSAttributedString(string: String(bar.name.prefix(1)), attributes: [
-                    .font: NSFont.systemFont(ofSize: 9, weight: .semibold),
-                    .foregroundColor: NSColor.labelColor,
-                ]).draw(at: NSPoint(x: x, y: -2))
+                let lines = bar.name.map {
+                    CTLineCreateWithAttributedString(NSAttributedString(string: String($0), attributes: labelAttributes))
+                }
+                let bounds = lines.map { CTLineGetBoundsWithOptions($0, .useGlyphPathBounds) }
+                if let first = bounds.first, let last = bounds.last {
+                    let topY = barSize.height - inset - first.height / 2
+                    let bottomY = inset + last.height / 2
+                    let centerX = x + labelWidth / 2
+                    for (row, (line, rect)) in zip(lines, bounds).enumerated() {
+                        let t = CGFloat(row) / CGFloat(max(lines.count - 1, 1))
+                        let targetMidY = topY + (bottomY - topY) * t
+                        context.textPosition = CGPoint(x: centerX - rect.midX, y: targetMidY - rect.midY)
+                        CTLineDraw(line, context)
+                    }
+                }
 
-                let track = NSRect(origin: NSPoint(x: x + letterWidth, y: 0), size: barSize)
+                let track = NSRect(origin: NSPoint(x: x + labelWidth + labelGap, y: 0), size: barSize)
                 NSGraphicsContext.saveGraphicsState()
                 NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).addClip()
                 NSColor.labelColor.withAlphaComponent(0.25).setFill()
